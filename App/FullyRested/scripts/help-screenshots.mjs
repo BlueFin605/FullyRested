@@ -3,13 +3,15 @@
 // every text node, input value and title/placeholder/aria-label/value attribute has IPv4 literals replaced by 203.0.113.7
 // and AWS trace ids (Root=1-xxxxxxxx-...) replaced by a fixed fake, so no real public IP or trace id reaches an image.
 // Usage: npm run help:screenshots [-- <shot-name> ...]   (needs dist/fullyrested and ../core/dist built)
+// landing-screenshots.mjs reuses this driver through env vars: SHOTS_MODULE (shot definitions module),
+// SHOTS_COLLECTION (collection file to open), SHOTS_OUT (output folder), SHOTS_WIDTH / SHOTS_HEIGHT /
+// SHOTS_SCALE (viewport and deviceScaleFactor). With none set it behaves as the help tool.
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { shots } from './help-shots.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { scrubPageExpression } from './scrub.mjs';
 
 const require = createRequire(import.meta.url);
@@ -17,8 +19,10 @@ const WebSocket = require('ws');
 const electronPath = require('electron');
 const appDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repoRoot = path.resolve(appDir, '..', '..');
-const imagesDir = path.join(repoRoot, 'docs', 'help', 'images');
-const collection = path.join(repoRoot, 'docs', 'help', 'sample-collection', 'Help Sample.frcol');
+const imagesDir = process.env.SHOTS_OUT || path.join(repoRoot, 'docs', 'help', 'images');
+const collection = process.env.SHOTS_COLLECTION || path.join(repoRoot, 'docs', 'help', 'sample-collection', 'Help Sample.frcol');
+const { shots } = await import(process.env.SHOTS_MODULE ? pathToFileURL(path.resolve(process.env.SHOTS_MODULE)).href : './help-shots.mjs');
+const viewport = { width: Number(process.env.SHOTS_WIDTH) || 1280, height: Number(process.env.SHOTS_HEIGHT) || 800, scale: Number(process.env.SHOTS_SCALE) || 1 };
 const port = 9333 + Math.floor(Math.random() * 500);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -121,9 +125,9 @@ const helpers = {
         await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
         await sleep(200);
     },
-    async setWindowSize(width = 1280, height = 800) {
+    async setWindowSize(width = viewport.width, height = viewport.height) {
         // the page target has no Browser domain, so pin the viewport instead of the window
-        await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+        await cdp('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: viewport.scale, mobile: false });
         await sleep(400);
     },
     // clip: { x, y, width, height } in CSS pixels
@@ -133,11 +137,11 @@ const helpers = {
         await sleep(300);
         await evaluate(scrubPageExpression());
         const params = { format: 'png' };
-        if (clip) params.clip = { ...clip, scale: 1 };
+        if (clip) params.clip = { ...clip, scale: viewport.scale };
         const { data } = await cdp('Page.captureScreenshot', params);
         const file = path.join(imagesDir, `${name}.png`);
         writeFileSync(file, Buffer.from(data, 'base64'));
-        console.log('wrote', path.relative(repoRoot, file));
+        console.log('wrote', path.relative(process.cwd(), file));
     }
 };
 
@@ -165,7 +169,7 @@ async function main() {
     await cdp('Page.enable');
     // an occluded or minimised window reports document.visibilityState 'hidden' and stops rendering, so the tree never paints
     await cdp('Emulation.setFocusEmulationEnabled', { enabled: true });
-    await helpers.setWindowSize(1280, 800);
+    await helpers.setWindowSize();
     await sleep(1500); // let the collection open
     for (const s of todo) await s.run(helpers);
 }
