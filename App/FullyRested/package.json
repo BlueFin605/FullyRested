@@ -21,6 +21,7 @@
     "icons:master": "node scripts/restore-alpha.mjs",
     "icons": "node scripts/make-icons.mjs",
     "help:screenshots": "node scripts/help-screenshots.mjs",
+    "landing:screenshots": "node scripts/landing-screenshots.mjs",
     "pretest:main": "npm --prefix ../cli-command run build",
     "test:main": "node --test \"main-tests/*.test.js\""
   },
